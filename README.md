@@ -1,36 +1,64 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Oli — Maison de Bougies
 
-## Getting Started
+A full-stack luxury candle store built from the `Upload/saanjh-candles.html` design.
 
-First, run the development server:
+- **Next.js 16** (App Router, TypeScript, Cache Components)
+- **Tailwind CSS v4**: theme tokens in `src/app/globals.css` (`@theme`)
+- **PostgreSQL + Prisma 7** (`prisma-client` generator + `@prisma/adapter-pg`)
+- **Zustand**: bag persisted to `localStorage`
+
+## Setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env          # then set DATABASE_URL
+npm install                   # also runs `prisma generate`
+npx prisma generate
+npx prisma db push            # create tables
+npx prisma db seed            # 3 scent families, 9 candles, 27 jar sizes
+npm run dev                   # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`npm run build` prerenders the catalogue from the database, so PostgreSQL must be reachable at build time.
+Running the seed again resets stock levels. It never deletes orders.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Scripts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` / `build` / `start` | Next.js |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `next typegen` + `tsc --noEmit` |
+| `npm run db:push` / `db:seed` | Prisma schema push / seed |
+| `npm run images:generate` | Re-render `public/images/candles/*.svg` from the DB |
 
-## Learn More
+## API
 
-To learn more about Next.js, take a look at the following resources:
+| Method | Route | Notes |
+| --- | --- | --- |
+| GET | `/api/products?category=woody&bestseller=true` | Candles with category + jar variants |
+| GET | `/api/products/[slug]` | Full detail and scent pyramid |
+| POST | `/api/orders` | Validates against live prices and stock, computes shipping and COD fee, then saves in a `$transaction` |
+| GET | `/api/orders/[orderNumber]` | Receipt |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+`POST /api/orders` returns `201 { orderNumber, totalAmount }`. On failure it returns `{ error, code, details }`, with `code` one of:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- `VALIDATION_ERROR` (422)
+- `PRICE_CHANGED` (409)
+- `OUT_OF_STOCK` (409)
+- `ITEM_UNAVAILABLE` (422)
+- `INVALID_COUPON` (422)
+- `COD_LIMIT` (422)
+- `QUANTITY_LIMIT` (422)
 
-## Deploy on Vercel
+## Pricing rules (`src/lib/pricing.ts`)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- Total = subtotal − discount + shipping (+ COD fee). No GST is added or shown.
+- Shipping is free from ₹1,999; below that it costs ₹99.
+- Cash on Delivery adds a ₹49 handling fee and is limited to orders up to ₹15,000.
+- Gift codes: `DUSK10` (10% off), `OLI15` (15% off).
+- Only UPI is offered at checkout. Card and COD are built but hidden; set `ENABLE_EXTRA_PAYMENT_METHODS = true` to turn them back on.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Payments
+
+Payments are **simulated**. Card and UPI orders are stored as `PAID` with a generated transaction ID; Cash on Delivery orders stay `PENDING`.
+Only the card brand and last 4 digits ever reach the server. To take real payments, plug a gateway such as Razorpay or Stripe into `createOrder` in `src/lib/orders.ts`.
